@@ -112,10 +112,10 @@ gh pr view 386 -R matheconlib/matheconlib   # sum_apply_update in Cournot/MultiM
 
 ## Appendix: `check_deviation.py`
 
-Run with Python 3.9 or later; no dependencies.
+Run with Python 3.9 or later; no dependencies. The two-price logit regression comes from [the PR review discussion](https://github.com/econman-aristotle/matheconlib-ai-lab/pull/23#issuecomment-7864920799). It checks a discrete choice, not a continuous-price optimum.
 
 ```python
-"""Exact checks of the shared aggregate-deviation formula on three models.
+"""Exact and numerical checks of aggregate deviations and payoffs.
 A(s) = sum_j h_j(s_j);  A(s[i<-x]) = h_i(x) + sum_{j!=i} h_j(s_j)."""
 from fractions import Fraction as F
 import itertools, math, random
@@ -179,9 +179,9 @@ check(f"Linear Bertrand n={n}: aggregative representation exact, gap be*(p-p*)^2
 
 # 3b. Logit Bertrand: h_i(p)=exp((al_i-p)/mu), share_i = h_i/(H0 + A); nonlinear contribution map
 random.seed(0)
-al_, mu, H0, c = [3.0, 2.5, 2.0], 0.7, 1.0, 1.0
+al_, mu, c = [3.0, 2.5, 2.0], 0.7, 1.0
 hl = [lambda p, a_=a_: math.exp((a_ - p) / mu) for a_ in al_]
-vl = lambda i, p, A: (p - c) * hl[i](p) / (H0 + A)
+vl = lambda i, p, A, H0: (p - c) * hl[i](p) / (H0 + A)
 err = 0.0
 for _ in range(2000):
     s = [random.uniform(1, 5) for _ in range(3)]; i = random.randrange(3); x = random.uniform(1, 5)
@@ -189,5 +189,32 @@ for _ in range(2000):
     err = max(err, abs(lhs - rhs) / lhs)
 check(f"Logit Bertrand: aggregate update with nonlinear h_i (max rel err {err:.1e})", err < 1e-12)
 
+# 3c. Two-price regression: the outside option changes the preferred price.
+# Scale 1, own quality log(16), marginal cost 0, and rival attraction 1.
+# Divide payoffs by log(2) to compare with exact rational values.
+log2 = math.log(2)
+mu, c = 1.0, 0.0
+hl = [lambda p: math.exp((math.log(16) - p) / mu),
+      lambda p: math.exp(-p / mu)]
+prices = [2 * log2, 3 * log2]
+totals = [agg(hl, [p, 0.0]) for p in prices]
+
+def normalized_payoffs(outside):
+    return tuple(vl(0, p, A, outside) / log2 for p, A in zip(prices, totals))
+
+def agrees(actual, exact):
+    return all(math.isclose(x, float(y), rel_tol=1e-12, abs_tol=1e-12)
+               for x, y in zip(actual, exact))
+
+with_outside = normalized_payoffs(4)
+without_outside = normalized_payoffs(0)  # counterfactual: drop the outside term
+check("Logit Bertrand: dropping the outside option reverses the price ranking",
+      agrees(with_outside, (F(8, 9), F(6, 7))) and with_outside[0] > with_outside[1]
+      and agrees(without_outside, (F(8, 5), F(2))) and without_outside[0] < without_outside[1])
+check("Logit Bertrand: prices tie when outside plus rival attraction is 4",
+      agrees(normalized_payoffs(3), (F(1), F(1))))
+
 print("ALL PASS" if ok else "SOME FAILED")
+if not ok:
+    raise SystemExit(1)
 ```
